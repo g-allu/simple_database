@@ -7,10 +7,18 @@ How persistence works:
   - When the database starts, it reads data.db from top to bottom and runs
     every line again. That rebuilds the in-memory index. Because later lines
     run after earlier ones, the last write for a key always wins.
+
+Expiration:
+  - EXPIRE is saved to the log as "EXPIREAT key <unix time>" so the deadline
+    stays the same after a restart.
+  - Expired keys are removed lazily: we only check the deadline when a key
+    is used, instead of running a background timer.
 """
 
+import math
 import os
 import shlex
+import time
 
 from index import Index
 
@@ -19,6 +27,7 @@ class Database:
     def __init__(self, path):
         self.path = path
         self.data = Index()  # key -> value
+        self.expires = Index()  # key -> unix time when the key expires
         self.replaying = False  # True while loading data.db at startup
 
         self.load()
@@ -51,6 +60,20 @@ class Database:
     def close(self):
         self.file.close()
 
+    # ---------- helpers ----------
+
+    def remove_if_expired(self, key):
+        """Delete the key if its time-to-live has run out (lazy expiration)."""
+        expire_at = self.expires.get(key)
+        if expire_at is not None and time.time() >= expire_at:
+            self.data.delete(key)
+            self.expires.delete(key)
+
+    def get_value(self, key):
+        """Look up a key, treating expired keys as missing."""
+        self.remove_if_expired(key)
+        return self.data.get(key)
+
     # ---------- command handling ----------
 
     def execute(self, line):
@@ -77,6 +100,20 @@ class Database:
             return self.cmd_mset(args)
         elif command == "MGET":
             return self.cmd_mget(args)
+        elif command == "EXPIRE":
+            return self.cmd_expire(args)
+        elif command == "EXPIREAT":
+            return self.cmd_expireat(args)
+        elif command == "TTL":
+            return self.cmd_ttl(args)
+        elif command == "RANGE":
+            return self.cmd_range(args)
+        elif command == "INCR":
+            return self.cmd_incr_decr(args, 1, "INCR")
+        elif command == "DECR":
+            return self.cmd_incr_decr(args, -1, "DECR")
+        elif command == "FLUSHDB":
+            return self.cmd_flushdb(args)
         else:
             return ["ERR unknown command '" + parts[0] + "'"]
 
@@ -85,13 +122,14 @@ class Database:
             return [wrong_args("SET")]
         key, value = args
         self.data.set(key, value)
+        self.expires.delete(key)  # a new SET removes any old time-to-live
         self.log(["SET", key, value])
         return ["OK"]
 
     def cmd_get(self, args):
         if len(args) != 1:
             return [wrong_args("GET")]
-        value = self.data.get(args[0])
+        value = self.get_value(args[0])
         if value is None:
             return ["nil"]
         return [value]
@@ -102,7 +140,9 @@ class Database:
         # DEL can take several keys and returns how many were removed
         count = 0
         for key in args:
+            self.remove_if_expired(key)
             if self.data.delete(key):
+                self.expires.delete(key)
                 count += 1
                 self.log(["DEL", key])
         return [str(count)]
@@ -110,7 +150,7 @@ class Database:
     def cmd_exists(self, args):
         if len(args) != 1:
             return [wrong_args("EXISTS")]
-        if self.data.contains(args[0]):
+        if self.get_value(args[0]) is not None:
             return ["1"]
         return ["0"]
 
@@ -120,6 +160,7 @@ class Database:
             return [wrong_args("MSET")]
         for i in range(0, len(args), 2):
             self.data.set(args[i], args[i + 1])
+            self.expires.delete(args[i])
         self.log(["MSET"] + args)
         return ["OK"]
 
@@ -128,12 +169,96 @@ class Database:
             return [wrong_args("MGET")]
         output = []
         for key in args:
-            value = self.data.get(key)
+            value = self.get_value(key)
             if value is None:
                 output.append("nil")
             else:
                 output.append(value)
         return output
+
+    def cmd_expire(self, args):
+        """EXPIRE key seconds -> 1 if the time-to-live was set, 0 if no key."""
+        if len(args) != 2:
+            return [wrong_args("EXPIRE")]
+        key = args[0]
+        try:
+            seconds = int(args[1])
+        except ValueError:
+            return ["ERR seconds must be an integer"]
+        if self.get_value(key) is None:
+            return ["0"]
+        expire_at = time.time() + seconds
+        self.expires.set(key, expire_at)
+        # save the exact deadline, not the seconds, so a restart doesn't reset it
+        self.log(["EXPIREAT", key, str(expire_at)])
+        return ["1"]
+
+    def cmd_expireat(self, args):
+        """EXPIREAT key unix_time. Mostly used when replaying the log."""
+        if len(args) != 2:
+            return [wrong_args("EXPIREAT")]
+        key = args[0]
+        try:
+            expire_at = float(args[1])
+        except ValueError:
+            return ["ERR time must be a number"]
+        if self.data.get(key) is None:
+            return ["0"]
+        self.expires.set(key, expire_at)
+        self.log(["EXPIREAT", key, str(expire_at)])
+        return ["1"]
+
+    def cmd_ttl(self, args):
+        """TTL key -> seconds left, -1 if no expiry, -2 if the key doesn't exist."""
+        if len(args) != 1:
+            return [wrong_args("TTL")]
+        key = args[0]
+        if self.get_value(key) is None:
+            return ["-2"]
+        expire_at = self.expires.get(key)
+        if expire_at is None:
+            return ["-1"]
+        seconds_left = math.ceil(expire_at - time.time())
+        return [str(seconds_left)]
+
+    def cmd_range(self, args):
+        """RANGE start end -> keys from start to end (inclusive), then END.
+
+        Use "" for start or end to leave that side open.
+        """
+        if len(args) != 2:
+            return [wrong_args("RANGE")]
+        output = []
+        for key in self.data.keys_in_range(args[0], args[1]):
+            if self.get_value(key) is not None:  # skip expired keys
+                output.append(key)
+        output.append("END")
+        return output
+
+    def cmd_incr_decr(self, args, amount, name):
+        """INCR / DECR key -> the new number. A missing key starts at 0."""
+        if len(args) != 1:
+            return [wrong_args(name)]
+        key = args[0]
+        value = self.get_value(key)
+        if value is None:
+            value = "0"
+        try:
+            number = int(value)
+        except (ValueError, TypeError):
+            return ["ERR value is not an integer"]
+        number += amount
+        self.data.set(key, str(number))
+        self.log([name, key])
+        return [str(number)]
+
+    def cmd_flushdb(self, args):
+        if len(args) != 0:
+            return [wrong_args("FLUSHDB")]
+        self.data.clear()
+        self.expires.clear()
+        self.log(["FLUSHDB"])
+        return ["OK"]
 
 
 def wrong_args(command):

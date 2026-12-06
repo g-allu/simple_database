@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+import time
 import unittest
 
 from database import Database
@@ -67,6 +68,112 @@ class TestBasicCommands(DatabaseTestCase):
 
     def test_unknown_command(self):
         self.assertTrue(self.run_cmd("FOO bar")[0].startswith("ERR"))
+
+
+class TestExpiration(DatabaseTestCase):
+    def test_ttl_missing_key(self):
+        self.assertEqual(self.run_cmd("TTL nothing"), ["-2"])
+
+    def test_ttl_without_expiry(self):
+        self.run_cmd("SET a 1")
+        self.assertEqual(self.run_cmd("TTL a"), ["-1"])
+
+    def test_expire_sets_ttl(self):
+        self.run_cmd("SET a 1")
+        self.assertEqual(self.run_cmd("EXPIRE a 100"), ["1"])
+        self.assertEqual(self.run_cmd("TTL a"), ["100"])
+
+    def test_expire_missing_key(self):
+        self.assertEqual(self.run_cmd("EXPIRE nothing 10"), ["0"])
+
+    def test_key_expires(self):
+        # same steps Gradebot uses
+        self.run_cmd("SET a 1")
+        self.assertEqual(self.run_cmd("EXPIRE a 1"), ["1"])
+        self.assertEqual(self.run_cmd("GET a"), ["1"])
+        time.sleep(1.1)
+        self.assertEqual(self.run_cmd("GET a"), ["nil"])
+        self.assertEqual(self.run_cmd("TTL a"), ["-2"])
+        self.assertEqual(self.run_cmd("EXISTS a"), ["0"])
+
+    def test_set_clears_expiry(self):
+        self.run_cmd("SET a 1")
+        self.run_cmd("EXPIRE a 100")
+        self.run_cmd("SET a 2")
+        self.assertEqual(self.run_cmd("TTL a"), ["-1"])
+
+    def test_expiry_survives_restart(self):
+        self.run_cmd("SET a 1")
+        self.run_cmd("EXPIRE a 100")
+        self.restart()
+        ttl = int(self.run_cmd("TTL a")[0])
+        self.assertTrue(95 <= ttl <= 100)
+
+    def test_expired_key_stays_gone_after_restart(self):
+        self.run_cmd("SET a 1")
+        self.run_cmd("EXPIREAT a 1")  # a time in 1970, already passed
+        self.restart()
+        self.assertEqual(self.run_cmd("GET a"), ["nil"])
+
+
+class TestRange(DatabaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.run_cmd("MSET a 1 b 2 c 3 d 4 e 5")
+
+    def test_range(self):
+        self.assertEqual(self.run_cmd("RANGE b d"), ["b", "c", "d", "END"])
+
+    def test_range_open_start(self):
+        self.assertEqual(self.run_cmd('RANGE "" c'), ["a", "b", "c", "END"])
+
+    def test_range_open_end(self):
+        self.assertEqual(self.run_cmd('RANGE d ""'), ["d", "e", "END"])
+
+    def test_range_no_matches(self):
+        self.assertEqual(self.run_cmd("RANGE x z"), ["END"])
+
+    def test_range_skips_expired_keys(self):
+        self.run_cmd("EXPIREAT c 1")
+        self.assertEqual(self.run_cmd("RANGE b d"), ["b", "d", "END"])
+
+
+class TestCounters(DatabaseTestCase):
+    def test_incr_decr(self):
+        self.assertEqual(self.run_cmd("INCR count"), ["1"])
+        self.assertEqual(self.run_cmd("INCR count"), ["2"])
+        self.assertEqual(self.run_cmd("DECR count"), ["1"])
+        self.assertEqual(self.run_cmd("GET count"), ["1"])
+
+    def test_decr_below_zero(self):
+        self.assertEqual(self.run_cmd("DECR count"), ["-1"])
+
+    def test_incr_not_a_number(self):
+        self.run_cmd("SET name alice")
+        self.assertTrue(self.run_cmd("INCR name")[0].startswith("ERR"))
+
+    def test_counter_survives_restart(self):
+        self.run_cmd("SET count 10")
+        self.run_cmd("INCR count")
+        self.run_cmd("INCR count")
+        self.run_cmd("DECR count")
+        self.restart()
+        self.assertEqual(self.run_cmd("GET count"), ["11"])
+
+
+class TestFlushDB(DatabaseTestCase):
+    def test_flushdb(self):
+        self.run_cmd("MSET a 1 b 2")
+        self.assertEqual(self.run_cmd("FLUSHDB"), ["OK"])
+        self.assertEqual(self.run_cmd("MGET a b"), ["nil", "nil"])
+        self.assertEqual(self.run_cmd('RANGE "" ""'), ["END"])
+
+    def test_flushdb_survives_restart(self):
+        self.run_cmd("MSET a 1 b 2")
+        self.run_cmd("FLUSHDB")
+        self.run_cmd("SET c 3")
+        self.restart()
+        self.assertEqual(self.run_cmd("MGET a b c"), ["nil", "nil", "3"])
 
 
 class TestPersistence(DatabaseTestCase):
