@@ -114,6 +114,20 @@ class Database:
             return self.cmd_incr_decr(args, -1, "DECR")
         elif command == "FLUSHDB":
             return self.cmd_flushdb(args)
+        elif command == "HSET":
+            return self.cmd_hset(args)
+        elif command == "HGET":
+            return self.cmd_hget(args)
+        elif command == "HGETALL":
+            return self.cmd_hgetall(args)
+        elif command == "LPUSH":
+            return self.cmd_push(args, "LPUSH")
+        elif command == "RPUSH":
+            return self.cmd_push(args, "RPUSH")
+        elif command == "LRANGE":
+            return self.cmd_lrange(args)
+        elif command == "LPOP":
+            return self.cmd_lpop(args)
         else:
             return ["ERR unknown command '" + parts[0] + "'"]
 
@@ -132,6 +146,8 @@ class Database:
         value = self.get_value(args[0])
         if value is None:
             return ["nil"]
+        if not isinstance(value, str):
+            return [WRONG_TYPE]  # it's a hash or a list
         return [value]
 
     def cmd_del(self, args):
@@ -170,10 +186,10 @@ class Database:
         output = []
         for key in args:
             value = self.get_value(key)
-            if value is None:
-                output.append("nil")
-            else:
+            if isinstance(value, str):
                 output.append(value)
+            else:
+                output.append("nil")  # missing, or a hash/list
         return output
 
     def cmd_expire(self, args):
@@ -259,6 +275,132 @@ class Database:
         self.expires.clear()
         self.log(["FLUSHDB"])
         return ["OK"]
+
+    # ---------- hashes ----------
+    # A hash is stored as an Index (field -> value) inside the main index.
+
+    def cmd_hset(self, args):
+        """HSET hash field value -> 1 if the field is new, 0 if it was updated."""
+        if len(args) != 3:
+            return [wrong_args("HSET")]
+        key, field, value = args
+        hash_map = self.get_value(key)
+        if hash_map is None:
+            hash_map = Index()
+            self.data.set(key, hash_map)
+        elif not isinstance(hash_map, Index):
+            return [WRONG_TYPE]
+
+        is_new = not hash_map.contains(field)
+        hash_map.set(field, value)
+        self.log(["HSET", key, field, value])
+        if is_new:
+            return ["1"]
+        return ["0"]
+
+    def cmd_hget(self, args):
+        if len(args) != 2:
+            return [wrong_args("HGET")]
+        key, field = args
+        hash_map = self.get_value(key)
+        if hash_map is None:
+            return ["nil"]
+        if not isinstance(hash_map, Index):
+            return [WRONG_TYPE]
+        value = hash_map.get(field)
+        if value is None:
+            return ["nil"]
+        return [value]
+
+    def cmd_hgetall(self, args):
+        """HGETALL hash -> field and value on alternating lines."""
+        if len(args) != 1:
+            return [wrong_args("HGETALL")]
+        hash_map = self.get_value(args[0])
+        if hash_map is None:
+            return ["(empty)"]
+        if not isinstance(hash_map, Index):
+            return [WRONG_TYPE]
+        output = []
+        for field, value in hash_map.items():
+            output.append(field)
+            output.append(value)
+        return output
+
+    # ---------- lists ----------
+    # A list is stored as a normal Python list inside the main index.
+
+    def cmd_push(self, args, name):
+        """LPUSH adds to the front, RPUSH adds to the back. Returns the new length."""
+        if len(args) != 2:
+            return [wrong_args(name)]
+        key, value = args
+        items = self.get_value(key)
+        if items is None:
+            items = []
+            self.data.set(key, items)
+        elif not isinstance(items, list):
+            return [WRONG_TYPE]
+
+        if name == "LPUSH":
+            items.insert(0, value)
+        else:
+            items.append(value)
+        self.log([name, key, value])
+        return [str(len(items))]
+
+    def cmd_lrange(self, args):
+        """LRANGE key start stop -> items from start to stop (inclusive).
+
+        Negative numbers count from the end, so "LRANGE key 0 -1" is the whole list.
+        """
+        if len(args) != 3:
+            return [wrong_args("LRANGE")]
+        key = args[0]
+        try:
+            start = int(args[1])
+            stop = int(args[2])
+        except ValueError:
+            return ["ERR start and stop must be integers"]
+
+        items = self.get_value(key)
+        if items is None:
+            return ["(empty)"]
+        if not isinstance(items, list):
+            return [WRONG_TYPE]
+
+        # turn negative positions into normal ones
+        if start < 0:
+            start = len(items) + start
+        if stop < 0:
+            stop = len(items) + stop
+        start = max(start, 0)
+        stop = min(stop, len(items) - 1)
+
+        if start > stop:
+            return ["(empty)"]
+        return items[start : stop + 1]
+
+    def cmd_lpop(self, args):
+        """LPOP key -> removes and returns the first item."""
+        if len(args) != 1:
+            return [wrong_args("LPOP")]
+        key = args[0]
+        items = self.get_value(key)
+        if items is None:
+            return ["nil"]
+        if not isinstance(items, list):
+            return [WRONG_TYPE]
+
+        value = items.pop(0)
+        if len(items) == 0:
+            self.data.delete(key)  # an empty list is removed like in Redis
+            self.expires.delete(key)
+        self.log(["LPOP", key])
+        return [value]
+
+
+WRONG_TYPE = "ERR WRONGTYPE operation against a key holding the wrong kind of value"
 
 
 def wrong_args(command):

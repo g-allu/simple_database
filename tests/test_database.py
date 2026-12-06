@@ -176,6 +176,90 @@ class TestFlushDB(DatabaseTestCase):
         self.assertEqual(self.run_cmd("MGET a b c"), ["nil", "nil", "3"])
 
 
+class TestHashes(DatabaseTestCase):
+    def test_hset_and_hget(self):
+        self.assertEqual(self.run_cmd("HSET user name alice"), ["1"])
+        self.assertEqual(self.run_cmd("HGET user name"), ["alice"])
+
+    def test_hset_existing_field_returns_0(self):
+        self.run_cmd("HSET user name alice")
+        self.assertEqual(self.run_cmd("HSET user name bob"), ["0"])
+        self.assertEqual(self.run_cmd("HGET user name"), ["bob"])
+
+    def test_hget_missing(self):
+        self.assertEqual(self.run_cmd("HGET user name"), ["nil"])
+        self.run_cmd("HSET user name alice")
+        self.assertEqual(self.run_cmd("HGET user age"), ["nil"])
+
+    def test_hgetall(self):
+        self.run_cmd("HSET user name alice")
+        self.run_cmd("HSET user age 20")
+        self.assertEqual(self.run_cmd("HGETALL user"), ["age", "20", "name", "alice"])
+
+    def test_hgetall_missing(self):
+        self.assertEqual(self.run_cmd("HGETALL user"), ["(empty)"])
+
+    def test_wrong_type(self):
+        self.run_cmd("SET a 1")
+        self.assertTrue(self.run_cmd("HSET a f v")[0].startswith("ERR"))
+        self.run_cmd("HSET h f v")
+        self.assertTrue(self.run_cmd("GET h")[0].startswith("ERR"))
+
+    def test_hash_survives_restart(self):
+        self.run_cmd("HSET user name alice")
+        self.run_cmd("HSET user name bob")
+        self.run_cmd("HSET user age 20")
+        self.restart()
+        self.assertEqual(self.run_cmd("HGETALL user"), ["age", "20", "name", "bob"])
+
+
+class TestLists(DatabaseTestCase):
+    def test_push_returns_length(self):
+        self.assertEqual(self.run_cmd("LPUSH items a"), ["1"])
+        self.assertEqual(self.run_cmd("RPUSH items b"), ["2"])
+
+    def test_lrange_order(self):
+        # same steps Gradebot uses
+        self.run_cmd("LPUSH items item1")
+        self.run_cmd("RPUSH items item2")
+        self.run_cmd("LPUSH items item3")
+        self.assertEqual(self.run_cmd("LRANGE items 0 -1"), ["item3", "item1", "item2"])
+
+    def test_lrange_part_of_list(self):
+        self.run_cmd("RPUSH items a")
+        self.run_cmd("RPUSH items b")
+        self.run_cmd("RPUSH items c")
+        self.assertEqual(self.run_cmd("LRANGE items 1 1"), ["b"])
+        self.assertEqual(self.run_cmd("LRANGE items -2 -1"), ["b", "c"])
+        self.assertEqual(self.run_cmd("LRANGE items 0 100"), ["a", "b", "c"])
+        self.assertEqual(self.run_cmd("LRANGE items 5 10"), ["(empty)"])
+
+    def test_lrange_missing(self):
+        self.assertEqual(self.run_cmd("LRANGE items 0 -1"), ["(empty)"])
+
+    def test_lpop(self):
+        self.run_cmd("RPUSH items a")
+        self.run_cmd("RPUSH items b")
+        self.assertEqual(self.run_cmd("LPOP items"), ["a"])
+        self.assertEqual(self.run_cmd("LPOP items"), ["b"])
+        self.assertEqual(self.run_cmd("LPOP items"), ["nil"])
+        self.assertEqual(self.run_cmd("EXISTS items"), ["0"])
+
+    def test_wrong_type(self):
+        self.run_cmd("SET a 1")
+        self.assertTrue(self.run_cmd("LPUSH a x")[0].startswith("ERR"))
+        self.run_cmd("RPUSH l x")
+        self.assertTrue(self.run_cmd("INCR l")[0].startswith("ERR"))
+
+    def test_list_survives_restart(self):
+        self.run_cmd("RPUSH items a")
+        self.run_cmd("RPUSH items b")
+        self.run_cmd("LPUSH items c")
+        self.run_cmd("LPOP items")
+        self.restart()
+        self.assertEqual(self.run_cmd("LRANGE items 0 -1"), ["a", "b"])
+
+
 class TestPersistence(DatabaseTestCase):
     def test_data_file_created_after_set(self):
         self.run_cmd("SET a 1")
