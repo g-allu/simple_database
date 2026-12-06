@@ -1,0 +1,12 @@
+# database file created when the program runs
+data.db
+
+# python stuff
+__pycache__/
+*.pyc
+.venv/
+.ruff_cache/
+
+# gradebot binary (downloaded for local testing)
+gradebot
+gradebot.exe

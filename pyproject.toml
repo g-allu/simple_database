@@ -1,0 +1,14 @@
+[project]
+name = "simple-database"
+version = "1.0.0"
+description = "A simple persistent key-value store for CSCE 4350"
+requires-python = ">=3.10"
+
+# ruff is used for linting and formatting
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# E/W = pycodestyle, F = pyflakes, I = import sorting, N = naming, B = bugbear
+select = ["E", "W", "F", "I", "N", "B"]
