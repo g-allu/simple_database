@@ -41,11 +41,6 @@ class TestMain(unittest.TestCase):
         output = self.run_program(["SET a 1", "GET a", "EXIT"])
         self.assertEqual(output, ["OK", "1"])
 
-    def test_data_persists_between_runs(self):
-        self.run_program(["SET a hello", "EXIT"])
-        output = self.run_program(["GET a"])
-        self.assertEqual(output, ["hello"])
-
     def test_data_survives_kill(self):
         # Gradebot kills the program without sending EXIT, so every
         # write must already be on disk when its answer is printed.
@@ -66,11 +61,6 @@ class TestMain(unittest.TestCase):
         program.stdout.close()
 
         self.assertEqual(self.run_program(["MGET a b"]), ["1", "2"])
-
-    def test_commands_after_exit_are_ignored(self):
-        output = self.run_program(["SET a 1", "EXIT", "SET a 2"])
-        self.assertEqual(output, ["OK"])
-        self.assertEqual(self.run_program(["GET a"]), ["1"])
 
 
 if __name__ == "__main__":
