@@ -1,7 +1,4 @@
-"""Black-box tests: run main.py as a separate program and pipe commands in.
-
-This is similar to how Gradebot tests the project.
-"""
+# Runs main.py as a separate program and pipes commands in, like Gradebot does.
 
 import os
 import shutil
@@ -16,8 +13,7 @@ SOURCE_FILES = ["main.py", "database.py", "index.py"]
 
 class TestMain(unittest.TestCase):
     def setUp(self):
-        # copy the program into a temp folder so data.db is created there,
-        # not in the real project folder
+        # copy the program to a temp folder so data.db is created there
         self.tmp = tempfile.TemporaryDirectory()
         for name in SOURCE_FILES:
             shutil.copy(os.path.join(PROJECT_DIR, name), self.tmp.name)
@@ -25,8 +21,8 @@ class TestMain(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    # runs main.py with the given commands and returns the output lines
     def run_program(self, commands):
-        """Run main.py with the given input lines. Returns the output lines."""
         result = subprocess.run(
             [sys.executable, "main.py"],
             input="\n".join(commands) + "\n",
@@ -42,8 +38,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(output, ["OK", "1"])
 
     def test_data_survives_kill(self):
-        # Gradebot kills the program without sending EXIT, so every
-        # write must already be on disk when its answer is printed.
+        # Gradebot kills the program without EXIT, so writes must already be on disk
         program = subprocess.Popen(
             [sys.executable, "main.py"],
             stdin=subprocess.PIPE,

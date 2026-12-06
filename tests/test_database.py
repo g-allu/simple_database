@@ -1,4 +1,4 @@
-"""Tests for the Database class."""
+# Tests for the Database class.
 
 import os
 import tempfile
@@ -22,8 +22,8 @@ class TestDatabase(unittest.TestCase):
     def run_cmd(self, line):
         return self.db.execute(line)
 
+    # closes the database and opens it again from data.db
     def restart(self):
-        """Close the database and open it again from data.db."""
         self.db.close()
         self.db = Database(self.path)
 

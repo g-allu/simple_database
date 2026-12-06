@@ -1,24 +1,13 @@
-"""In-memory index for the key-value store.
-
-The assignment says we can't use Python's built-in dict, so this class
-stores entries in a plain list of [key, value] pairs. The list is always
-kept sorted by key, which lets us:
-  - find a key quickly with binary search
-  - answer RANGE queries by walking the list in order
-"""
+# In-memory index: a sorted list of [key, value] pairs used instead of a dict.
 
 
 class Index:
     def __init__(self):
-        # list of [key, value] pairs, sorted by key
+        # list of [key, value] pairs sorted by key
         self.entries = []
 
+    # binary search, returns (position, found)
     def _find(self, key):
-        """Binary search for key.
-
-        Returns (position, found). If the key is not in the list, position
-        is where it would need to be inserted to keep the list sorted.
-        """
         low = 0
         high = len(self.entries) - 1
         while low <= high:
@@ -32,23 +21,23 @@ class Index:
                 high = mid - 1
         return low, False
 
+    # returns the value or None
     def get(self, key):
-        """Return the value for key, or None if it doesn't exist."""
         pos, found = self._find(key)
         if found:
             return self.entries[pos][1]
         return None
 
+    # adds the key or replaces its value
     def set(self, key, value):
-        """Add a key or replace its value (last write wins)."""
         pos, found = self._find(key)
         if found:
             self.entries[pos][1] = value
         else:
             self.entries.insert(pos, [key, value])
 
+    # returns True if the key was removed
     def delete(self, key):
-        """Remove a key. Returns True if it was there, False if not."""
         pos, found = self._find(key)
         if found:
             self.entries.pop(pos)
@@ -60,24 +49,19 @@ class Index:
         return found
 
     def keys(self):
-        """All keys in sorted order."""
         return [entry[0] for entry in self.entries]
 
     def items(self):
-        """All (key, value) pairs in sorted order."""
         return [(entry[0], entry[1]) for entry in self.entries]
 
+    # keys between start and end, an empty string means no limit
     def keys_in_range(self, start, end):
-        """Keys where start <= key <= end.
-
-        An empty string for start or end means "no limit" on that side.
-        """
         result = []
         for key, _value in self.entries:
             if start != "" and key < start:
                 continue
             if end != "" and key > end:
-                break  # list is sorted, so nothing after this can match
+                break
             result.append(key)
         return result
 

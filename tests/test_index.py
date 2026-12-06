@@ -1,4 +1,4 @@
-"""Tests for the Index class."""
+# Tests for the Index class.
 
 import unittest
 
