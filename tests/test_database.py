@@ -28,14 +28,14 @@ class TestDatabase(unittest.TestCase):
         self.db = Database(self.path)
 
     def test_set_get_del_exists(self):
-        self.assertEqual(self.run_cmd("GET a"), ["nil"])
+        self.assertEqual(self.run_cmd("GET a"), [""])
         self.assertEqual(self.run_cmd("SET a 1"), ["OK"])
         self.run_cmd("SET a 2")
         self.assertEqual(self.run_cmd("GET a"), ["2"])
         self.assertEqual(self.run_cmd("EXISTS a"), ["1"])
         self.assertEqual(self.run_cmd("DEL a"), ["1"])
         self.assertEqual(self.run_cmd("EXISTS a"), ["0"])
-        self.assertEqual(self.run_cmd("GET a"), ["nil"])
+        self.assertEqual(self.run_cmd("GET a"), [""])
 
     def test_mset_mget(self):
         self.assertEqual(self.run_cmd("MSET a 1 b 2"), ["OK"])
@@ -48,7 +48,7 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(self.run_cmd("EXPIRE a 1"), ["1"])
         self.assertEqual(self.run_cmd("GET a"), ["1"])
         time.sleep(1.1)
-        self.assertEqual(self.run_cmd("GET a"), ["nil"])
+        self.assertEqual(self.run_cmd("GET a"), [""])
         self.assertEqual(self.run_cmd("TTL a"), ["-2"])
 
     def test_range(self):

@@ -32,7 +32,7 @@ printf 'SET name alice\nGET name\nEXIT\n' | python3 main.py
 | Command | What it does | Output |
 |---|---|---|
 | `SET key value` | Store a value | `OK` |
-| `GET key` | Get a value | the value, or `nil` |
+| `GET key` | Get a value | the value, or an empty line |
 | `DEL key` | Delete a key | `1` if deleted, `0` if not found |
 | `EXISTS key` | Check if a key exists | `1` or `0` |
 | `MSET k1 v1 k2 v2 ...` | Set several keys | `OK` |

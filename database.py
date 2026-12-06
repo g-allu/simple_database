@@ -166,7 +166,7 @@ class Database:
             return [wrong_args("GET")]
         value = self.get_value(args[0])
         if value is None:
-            return ["nil"]
+            return [""]  # a missing key prints an empty line
         if not isinstance(value, str):
             return [WRONG_TYPE]  # it's a hash or a list
         return [value]
