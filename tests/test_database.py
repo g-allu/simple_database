@@ -260,6 +260,64 @@ class TestLists(DatabaseTestCase):
         self.assertEqual(self.run_cmd("LRANGE items 0 -1"), ["a", "b"])
 
 
+class TestTransactions(DatabaseTestCase):
+    def test_reads_see_writes_inside_transaction(self):
+        self.assertEqual(self.run_cmd("BEGIN"), ["OK"])
+        self.run_cmd("SET a 1")
+        self.assertEqual(self.run_cmd("GET a"), ["1"])
+
+    def test_abort_rolls_back(self):
+        self.run_cmd("SET a old")
+        self.run_cmd("BEGIN")
+        self.run_cmd("SET a new")
+        self.run_cmd("SET b 2")
+        self.run_cmd("DEL a")
+        self.assertEqual(self.run_cmd("ABORT"), ["OK"])
+        self.assertEqual(self.run_cmd("MGET a b"), ["old", "nil"])
+
+    def test_abort_rolls_back_hashes_and_lists(self):
+        self.run_cmd("HSET h f 1")
+        self.run_cmd("RPUSH l x")
+        self.run_cmd("BEGIN")
+        self.run_cmd("HSET h f 2")
+        self.run_cmd("RPUSH l y")
+        self.run_cmd("ABORT")
+        self.assertEqual(self.run_cmd("HGET h f"), ["1"])
+        self.assertEqual(self.run_cmd("LRANGE l 0 -1"), ["x"])
+
+    def test_commit_keeps_changes(self):
+        self.run_cmd("BEGIN")
+        self.run_cmd("SET a 1")
+        self.assertEqual(self.run_cmd("COMMIT"), ["OK"])
+        self.assertEqual(self.run_cmd("GET a"), ["1"])
+
+    def test_commit_survives_restart(self):
+        self.run_cmd("BEGIN")
+        self.run_cmd("SET a 1")
+        self.run_cmd("INCR count")
+        self.run_cmd("COMMIT")
+        self.restart()
+        self.assertEqual(self.run_cmd("MGET a count"), ["1", "1"])
+
+    def test_nothing_written_before_commit(self):
+        self.run_cmd("BEGIN")
+        self.run_cmd("SET a 1")
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "")
+
+    def test_uncommitted_changes_lost_on_restart(self):
+        self.run_cmd("BEGIN")
+        self.run_cmd("SET a 1")
+        self.restart()
+        self.assertEqual(self.run_cmd("GET a"), ["nil"])
+
+    def test_errors(self):
+        self.assertTrue(self.run_cmd("COMMIT")[0].startswith("ERR"))
+        self.assertTrue(self.run_cmd("ABORT")[0].startswith("ERR"))
+        self.run_cmd("BEGIN")
+        self.assertTrue(self.run_cmd("BEGIN")[0].startswith("ERR"))
+
+
 class TestPersistence(DatabaseTestCase):
     def test_data_file_created_after_set(self):
         self.run_cmd("SET a 1")

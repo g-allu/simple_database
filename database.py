@@ -15,6 +15,7 @@ Expiration:
     is used, instead of running a background timer.
 """
 
+import copy
 import math
 import os
 import shlex
@@ -29,6 +30,12 @@ class Database:
         self.data = Index()  # key -> value
         self.expires = Index()  # key -> unix time when the key expires
         self.replaying = False  # True while loading data.db at startup
+
+        # transaction state (see cmd_begin)
+        self.in_transaction = False
+        self.pending_lines = []  # log lines waiting for COMMIT
+        self.backup_data = None  # copy of the data from before BEGIN
+        self.backup_expires = None
 
         self.load()
         # open in append mode so new writes go to the end of the log
@@ -53,7 +60,15 @@ class Database:
         if self.replaying:
             return  # don't write the log again while we are reading it
         # shlex.join adds quotes when needed, so values with spaces are safe
-        self.file.write(shlex.join(parts) + "\n")
+        line = shlex.join(parts) + "\n"
+        if self.in_transaction:
+            # hold the write until COMMIT
+            self.pending_lines.append(line)
+        else:
+            self.write_to_disk(line)
+
+    def write_to_disk(self, text):
+        self.file.write(text)
         self.file.flush()
         os.fsync(self.file.fileno())
 
@@ -128,6 +143,12 @@ class Database:
             return self.cmd_lrange(args)
         elif command == "LPOP":
             return self.cmd_lpop(args)
+        elif command == "BEGIN":
+            return self.cmd_begin(args)
+        elif command == "COMMIT":
+            return self.cmd_commit(args)
+        elif command == "ABORT":
+            return self.cmd_abort(args)
         else:
             return ["ERR unknown command '" + parts[0] + "'"]
 
@@ -398,6 +419,51 @@ class Database:
             self.expires.delete(key)
         self.log(["LPOP", key])
         return [value]
+
+    # ---------- transactions ----------
+    # Inside a transaction, commands change the data in memory right away
+    # (so GET sees them), but their log lines are kept in pending_lines.
+    # COMMIT writes those lines to data.db. ABORT throws them away and puts
+    # back the copy of the data we saved at BEGIN.
+
+    def cmd_begin(self, args):
+        if len(args) != 0:
+            return [wrong_args("BEGIN")]
+        if self.in_transaction:
+            return ["ERR already in a transaction"]
+        # deepcopy also copies the hashes and lists stored inside
+        self.backup_data = copy.deepcopy(self.data)
+        self.backup_expires = copy.deepcopy(self.expires)
+        self.pending_lines = []
+        self.in_transaction = True
+        return ["OK"]
+
+    def cmd_commit(self, args):
+        if len(args) != 0:
+            return [wrong_args("COMMIT")]
+        if not self.in_transaction:
+            return ["ERR no transaction in progress"]
+        # one write + one fsync for the whole block
+        if self.pending_lines:
+            self.write_to_disk("".join(self.pending_lines))
+        self.end_transaction()
+        return ["OK"]
+
+    def cmd_abort(self, args):
+        if len(args) != 0:
+            return [wrong_args("ABORT")]
+        if not self.in_transaction:
+            return ["ERR no transaction in progress"]
+        self.data = self.backup_data
+        self.expires = self.backup_expires
+        self.end_transaction()
+        return ["OK"]
+
+    def end_transaction(self):
+        self.in_transaction = False
+        self.pending_lines = []
+        self.backup_data = None
+        self.backup_expires = None
 
 
 WRONG_TYPE = "ERR WRONGTYPE operation against a key holding the wrong kind of value"

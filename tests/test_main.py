@@ -46,6 +46,27 @@ class TestMain(unittest.TestCase):
         output = self.run_program(["GET a"])
         self.assertEqual(output, ["hello"])
 
+    def test_data_survives_kill(self):
+        # Gradebot kills the program without sending EXIT, so every
+        # write must already be on disk when its answer is printed.
+        program = subprocess.Popen(
+            [sys.executable, "main.py"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            cwd=self.tmp.name,
+        )
+        for command in ["SET a 1", "BEGIN", "SET b 2", "COMMIT"]:
+            program.stdin.write(command + "\n")
+            program.stdin.flush()
+            program.stdout.readline()  # wait for the answer
+        program.kill()
+        program.wait()
+        program.stdin.close()
+        program.stdout.close()
+
+        self.assertEqual(self.run_program(["MGET a b"]), ["1", "2"])
+
     def test_commands_after_exit_are_ignored(self):
         output = self.run_program(["SET a 1", "EXIT", "SET a 2"])
         self.assertEqual(output, ["OK"])
